@@ -11,7 +11,6 @@ const fields = ['title', 'en', 'zh', 'origin', 'size'];
 const state = {
   layout: (() => { try { return localStorage.getItem('layout') === 'small' ? 'small' : 'large'; } catch { return 'large'; } })(),
   templates: {},  // { large, small }
-  template: null,
   src: null,      // 원본(축소된) 사진
   mask: null,     // 누끼 마스크
   cut: null,      // 배경 제거된 사진
@@ -37,8 +36,39 @@ async function render() {
     showZones: $('#zones').checked,
   });
   $('#empty').hidden = !!state.src;
+  prepareExport();
 }
 const schedule = () => requestAnimationFrame(render);
+
+// ---------- 저장용 이미지 미리 만들기 ----------
+// 아이폰 Safari는 버튼을 누른 순간 바로 공유 창을 열어야 해서(기다리면 막힘),
+// 내용이 바뀔 때마다 저장할 PNG를 미리 만들어 둡니다.
+let exportVersion = 0;
+let exportReady = null; // { version, blob }
+let exportTimer;
+function exportData() {
+  return {
+    ...readFields(),
+    layout: state.layout,
+    template: state.templates[state.layout],
+    photo: state.cut ?? state.src,
+    bounds: state.cut ? state.bounds : null,
+    showZones: false,
+  };
+}
+function makeBlob() {
+  const out = document.createElement('canvas');
+  renderPoster(out, exportData());
+  return new Promise((res) => out.toBlob(res, 'image/png'));
+}
+function prepareExport() {
+  const version = ++exportVersion;
+  clearTimeout(exportTimer);
+  exportTimer = setTimeout(async () => {
+    const blob = await makeBlob();
+    if (version === exportVersion && blob) exportReady = { version, blob };
+  }, 500);
+}
 
 function readFields() {
   return Object.fromEntries(fields.map((f) => [f, $('#' + f).value]));
@@ -186,16 +216,7 @@ function fileName() {
 
 async function exportBlob() {
   await render();
-  const out = document.createElement('canvas');
-  renderPoster(out, {
-    ...readFields(),
-    layout: state.layout,
-    template: state.templates[state.layout],
-    photo: state.cut ?? state.src,
-    bounds: state.cut ? state.bounds : null,
-    showZones: false,
-  });
-  return new Promise((res) => out.toBlob(res, 'image/png'));
+  return makeBlob();
 }
 
 $('#btn-save').addEventListener('click', async () => {
@@ -214,9 +235,18 @@ $('#btn-save').addEventListener('click', async () => {
 if (navigator.canShare?.({ files: [new File([''], 'a.png', { type: 'image/png' })] })) {
   $('#btn-share').hidden = false;
   $('#btn-share').addEventListener('click', async () => {
-    const blob = await exportBlob();
+    // 미리 만든 이미지가 최신이면 기다림 없이 바로 공유 창을 엶
+    const fresh = exportReady && exportReady.version === exportVersion;
+    const blob = fresh ? exportReady.blob : await exportBlob();
     const file = new File([blob], fileName(), { type: 'image/png' });
-    try { await navigator.share({ files: [file] }); } catch { /* 사용자가 취소 */ }
+    try {
+      await navigator.share({ files: [file] });
+    } catch (e) {
+      if (e?.name === 'AbortError') return; // 사용자가 닫음
+      // 이미지를 만드는 동안 시간이 지나 막힌 경우: 지금은 준비됐으니 한 번 더 누르면 열림
+      exportReady = { version: exportVersion, blob };
+      setStatus('저장 이미지를 준비했습니다. “사진 앱에 저장 / 공유”를 한 번 더 눌러 주세요.', null);
+    }
   });
 }
 
@@ -371,6 +401,8 @@ const drop = $('#drop');
 ['dragleave', 'drop'].forEach((t) => drop.addEventListener(t, () => drop.classList.remove('over')));
 drop.addEventListener('drop', (e) => { e.preventDefault(); handleFile(e.dataTransfer.files[0]); });
 window.addEventListener('paste', (e) => {
+  const t = e.target;
+  if ((t instanceof HTMLTextAreaElement || t instanceof HTMLInputElement) && e.clipboardData?.getData('text')) return;
   const f = [...(e.clipboardData?.files ?? [])].find((x) => x.type.startsWith('image/'));
   if (f) handleFile(f);
 });

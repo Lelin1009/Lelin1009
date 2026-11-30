@@ -267,8 +267,8 @@ export const SMALL_ZONES = {
 };
 
 const SMALL_STYLE = {
-  title: { max: 104, min: 50, weight: 700, lh: 1.16 },
-  sub:   { max: 46, min: 22, weight: 700, scWeight: 500, lh: 1.32, ls: -0.02 },
+  title: { max: 104, min: 36, weight: 700, lh: 1.16 },
+  sub:   { max: 46, min: 16, weight: 700, scWeight: 500, lh: 1.32, ls: -0.02 },
   info:  { max: 50, min: 30, weight: 700 },
 };
 
@@ -321,7 +321,7 @@ function layoutSmallText(ctx, d, z) {
   const en = (d.en || '').trim();
   const manualTitleLines = title ? title.split('\n').filter((l) => l.trim()).length : 0;
   let best = null;
-  for (let k = 1; k >= 0.4; k -= 0.02) {
+  for (let k = 1; k >= 0.3; k -= 0.02) {
     const ts = Math.max(T.min, Math.round(T.max * k));
     const ss = Math.max(S.min, Math.round(S.max * Math.min(1, k * 1.05)));
     const tl = title ? wrapAll(ctx, title, z.w, ts, T) : [];
@@ -382,6 +382,11 @@ function renderSmall(canvas, d) {
 
   if (d.photo) drawSmallPhoto(ctx, d.photo, d.bounds, Z.photo);
 
+  // 안내판 칸(절취선 안쪽) 밖으로는 글자가 절대 나가지 않게
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, 336, 1196, SH - 336);
+  ctx.clip();
   ctx.fillStyle = '#fff';
   ctx.textBaseline = 'alphabetic';
   const L = layoutSmallText(ctx, d, Z.text);
@@ -394,6 +399,7 @@ function renderSmall(canvas, d) {
 
   const info = infoText(d);
   if (info) drawBlock(ctx, layoutInfo(ctx, info, Z.info, SMALL_STYLE.info), Z.info, { ...SMALL_STYLE.info, lh: 1.2 });
+  ctx.restore();
 
   if (d.showZones) {
     ctx.save();
