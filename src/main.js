@@ -442,11 +442,11 @@ function setLayout(layout) {
 }
 document.querySelectorAll('#layout-switch button').forEach((b) => b.addEventListener('click', () => setLayout(b.dataset.layout)));
 // 작은 사진형 미리보기: 안내판 칸만 / 전체 용지
-let sheetView = false;
+let sheetView = true; // 기본: 샘플처럼 절취선까지 보이는 전체 용지
 function syncSheetView() {
   $('.poster-wrap').classList.toggle('crop', !sheetView);
-  $('#btn-sheet').textContent = sheetView ? '안내판만 크게 보기' : '전체 용지 보기';
-  $('#btn-sheet').setAttribute('aria-pressed', String(sheetView));
+  $('#btn-sheet').textContent = sheetView ? '안내판 칸만 확대' : '전체 용지 보기';
+  $('#btn-sheet').setAttribute('aria-pressed', String(!sheetView)); // 눌림 = 칸 확대 중
 }
 $('#btn-sheet').addEventListener('click', () => { sheetView = !sheetView; syncSheetView(); });
 syncSheetView();
