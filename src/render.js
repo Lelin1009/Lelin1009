@@ -1,25 +1,19 @@
 // 수석 안내판 렌더링
 //  - 큰 사진형: 1200×1800 세로
 //  - 작은 사진형: 1800×1200 인쇄용 (절취선 안 왼쪽 아래 칸이 안내판)
-// 구역(zone)을 고정해 두고, 글자는 자기 구역 안에서만 줄이거나 줄바꿈합니다.
-// → 제목이 길어도 사진 영역을 절대 침범하지 않습니다.
+// 글자는 정해진 최대 높이 안에서만 줄이거나 줄바꿈하고, 사진은 남은 공간에 맞춰
+// 위에서부터 차례로 쌓기 때문에 글자와 사진이 절대 겹치지 않습니다.
 
 export const W = 1200;
 export const H = 1800;
 
-export const ZONES = {
-  title: { x: 70, y: 240, w: 1060, h: 160 },   // 한국어 제목
-  sub:   { x: 70, y: 415, w: 1060, h: 160 },   // 영어 / 중국어
-  photo: { x: 80, y: 595, w: 1040, h: 1030 },  // 수석 사진
-  info:  { x: 70, y: 1621, w: 1060, h: 100 },  // 산지 · 규격
-};
 
 const KR = '"Pretendard", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif';
 const SC = '"Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif';
 
 const STYLE = {
   title: { max: 130, min: 56, weight: 700, lh: 1.12 },
-  sub:   { max: 68, min: 28, weight: 700, scWeight: 500, lh: 1.24, singleMin: 52, ls: -0.03 },
+  sub:   { max: 64, min: 28, weight: 700, scWeight: 500, lh: 1.28, ls: -0.02 },
   info:  { max: 60, min: 34, weight: 700 },
 };
 
@@ -118,21 +112,15 @@ function layoutTitle(ctx, text, z) {
 
 function layoutSub(ctx, en, zh, z) {
   const st = STYLE.sub;
-  const parts = [en, zh].map((s) => s.trim()).filter(Boolean);
-  if (!parts.length) return { lines: [], size: st.max };
-  const manual = parts.some((p) => p.includes('\n'));
-  // 1) 한 줄: "English / 中文" (조금 줄여서라도 한 줄이 되면 한 줄 우선)
-  if (!manual) {
-    const one = [parts.join(' / ')];
-    for (let s = st.max; s >= st.singleMin; s -= 2) if (fits(ctx, one, s, st, z)) return { lines: one, size: s };
-  }
-  // 2) 여러 줄: 영어와 중국어는 각자 새 줄에서 시작, 길면 자동 줄바꿈
-  const hard = parts.flatMap((p) => p.split('\n').map((s) => s.trim()).filter(Boolean));
+  // 영어가 위, 중국어가 아래. 각자 자기 줄에서 시작 (한 줄로 몰아넣지 않음 → 글씨가 작아지지 않게)
+  const hard = [en, zh].flatMap((p) => p.split('\n').map((s) => s.trim()).filter(Boolean));
+  if (!hard.length) return { lines: [], size: st.max };
+  // 줄이 길면 그 줄만 나눔 (줄 길이는 비슷하게)
   for (let s = st.max; s >= st.min; s -= 2) {
-    const lines = hard.flatMap((l) => wrap(ctx, l, z.w, s, st));
+    const lines = hard.flatMap((l) => balancedWrap(ctx, l, z.w, s, st));
     if (fits(ctx, lines, s, st, z)) return { lines, size: s };
   }
-  return { lines: hard.flatMap((l) => wrap(ctx, l, z.w, st.min, st)), size: st.min };
+  return { lines: hard.flatMap((l) => balancedWrap(ctx, l, z.w, st.min, st)), size: st.min };
 }
 
 function layoutInfo(ctx, text, z, st = STYLE.info) {
@@ -158,7 +146,7 @@ function drawBlock(ctx, { lines, size }, z, st) {
 
 // ---------- 사진 ----------
 // 투명 배경을 잘라낸 실제 돌 영역(bounding box)
-export function alphaBounds(canvas, threshold = 12) {
+export function alphaBounds(canvas, threshold = 40) {
   const { width: w, height: h } = canvas;
   const d = canvas.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, w, h).data;
   let x0 = w, y0 = h, x1 = -1, y1 = -1;
@@ -177,23 +165,6 @@ export function alphaBounds(canvas, threshold = 12) {
   return { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 };
 }
 
-function drawPhoto(ctx, src, bounds, z, opts) {
-  const b = bounds ?? { x: 0, y: 0, w: src.width, h: src.height };
-  const scale = Math.min(z.w / b.w, z.h / b.h) * (opts.scale ?? 1);
-  const dw = b.w * scale;
-  const dh = b.h * scale;
-  const dx = z.x + (z.w - dw) / 2;
-  const dy = z.y + (z.h - dh) / 2 + (opts.offsetY ?? 0);
-  ctx.save();
-  // 사진 크기를 키워도 사진 구역 밖(글자 구역)으로는 나가지 않게 자르기
-  ctx.beginPath();
-  ctx.rect(0, z.y, W, z.y + z.h <= H ? z.h : H - z.y);
-  ctx.clip();
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(src, b.x, b.y, b.w, b.h, dx, dy, dw, dh);
-  ctx.restore();
-}
 
 // ---------- 전체 ----------
 export async function ensureFonts(texts) {
@@ -221,6 +192,67 @@ export function renderPoster(canvas, d) {
   return d.layout === 'small' ? renderSmall(canvas, d) : renderLarge(canvas, d);
 }
 
+// 큰 사진형 세로 배치
+// 로고 밑줄(y 213) 아래로 제목 → 영어·중국어 → 사진 → 산지·규격을 쌓고,
+// 눈에 보이는 글자·사진 테두리 사이 간격을 모두 같게 맞춥니다.
+const LARGE = {
+  top: 214,          // 템플릿 로고 밑줄 바로 아래
+  x: 70, w: 1060,    // 글자 폭
+  photoW: 1040,      // 사진 최대 폭
+  titleMaxH: 250,    // 제목 최대 높이 (2줄)
+  subMaxH: 240,      // 영어·중국어 최대 높이 (긴 경우 여러 줄)
+  minGap: 44,        // 간격 최소
+  maxGap: 110,       // 간격 최대 (사진이 납작할 때 지나치게 벌어지지 않게)
+};
+
+// 글자 묶음의 실제 높이 (첫 줄 윗선 ~ 마지막 줄 아랫선)
+function blockHeight(ctx, { lines, size }, st) {
+  if (!lines.length) return 0;
+  ctx.font = `${st.weight} ${size}px ${KR}`;
+  const m = ctx.measureText('가H');
+  return (lines.length - 1) * size * (st.lh ?? 1.2) + m.actualBoundingBoxAscent + m.actualBoundingBoxDescent;
+}
+
+export function layoutLarge(ctx, d) {
+  const L = LARGE;
+  const title = layoutTitle(ctx, d.title || '', { w: L.w, h: L.titleMaxH });
+  const sub = layoutSub(ctx, d.en || '', d.zh || '', { w: L.w, h: L.subMaxH });
+  const info = infoText(d);
+  const infoL = info ? layoutInfo(ctx, info, { w: L.w }) : { lines: [], size: STYLE.info.max };
+  const infoSt = { ...STYLE.info, lh: 1.2 };
+
+  const items = [
+    { key: 'title', h: blockHeight(ctx, title, STYLE.title), layout: title, st: STYLE.title },
+    { key: 'sub', h: blockHeight(ctx, sub, STYLE.sub), layout: sub, st: STYLE.sub },
+    { key: 'photo', h: 0 },
+    { key: 'info', h: blockHeight(ctx, infoL, infoSt), layout: infoL, st: infoSt },
+  ].filter((it) => it.key === 'photo' || it.h > 0);
+  const gaps = items.length + 1; // 위·아래 끝 포함
+  const textH = items.reduce((a, it) => a + it.h, 0);
+  const avail = H - L.top;
+
+  // 사진: 남는 높이 안에서 최대로
+  const photo = items.find((it) => it.key === 'photo');
+  const slotH = Math.max(100, avail - textH - gaps * L.minGap);
+  const b = d.photo ? (d.bounds ?? { x: 0, y: 0, w: d.photo.width, h: d.photo.height }) : null;
+  const scale = b ? Math.min(L.photoW / b.w, slotH / b.h) : 0;
+  photo.h = b ? b.h * scale : slotH;
+  photo.w = b ? b.w * scale : L.photoW;
+
+  let gap = (avail - textH - photo.h) / gaps;
+  let start = L.top;
+  if (gap > L.maxGap) {
+    start += ((gap - L.maxGap) * gaps) / 2; // 남는 공간은 위·아래에 나눔
+    gap = L.maxGap;
+  }
+  let y = start + gap;
+  for (const it of items) {
+    it.y = y;
+    y += it.h + gap;
+  }
+  return { items, b, scale, gap };
+}
+
 function renderLarge(canvas, d) {
   canvas.width = W;
   canvas.height = H;
@@ -229,24 +261,31 @@ function renderLarge(canvas, d) {
   ctx.fillRect(0, 0, W, H);
   if (d.template) ctx.drawImage(d.template, 0, 0, W, H);
 
-  if (d.photo) drawPhoto(ctx, d.photo, d.bounds, ZONES.photo, d);
-
-  ctx.fillStyle = '#fff';
   ctx.textBaseline = 'alphabetic';
-  drawBlock(ctx, layoutTitle(ctx, d.title || '', ZONES.title), ZONES.title, STYLE.title);
-  drawBlock(ctx, layoutSub(ctx, d.en || '', d.zh || '', ZONES.sub), ZONES.sub, STYLE.sub);
-
-  const info = infoText(d);
-  if (info) drawBlock(ctx, layoutInfo(ctx, info, ZONES.info), ZONES.info, { ...STYLE.info, lh: 1.2 });
+  const { items, b, scale } = layoutLarge(ctx, d);
+  for (const it of items) {
+    if (it.key === 'photo') {
+      if (!b) continue;
+      ctx.save();
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(d.photo, b.x, b.y, b.w, b.h, (W - it.w) / 2, it.y, b.w * scale, b.h * scale);
+      ctx.restore();
+    } else {
+      ctx.fillStyle = '#fff';
+      drawBlock(ctx, it.layout, { x: LARGE.x, y: it.y, w: LARGE.w, h: it.h }, it.st);
+    }
+  }
 
   if (d.showZones) {
     ctx.save();
     ctx.setLineDash([12, 10]);
     ctx.lineWidth = 3;
     const colors = { title: '#4ea1ff', sub: '#3ddc97', photo: '#ffb020', info: '#ff6b8a' };
-    for (const [k, z] of Object.entries(ZONES)) {
-      ctx.strokeStyle = colors[k];
-      ctx.strokeRect(z.x, z.y, z.w, z.h);
+    for (const it of items) {
+      ctx.strokeStyle = colors[it.key];
+      const w = it.key === 'photo' ? it.w : LARGE.w;
+      ctx.strokeRect((W - w) / 2, it.y, w, it.h);
     }
     ctx.restore();
   }

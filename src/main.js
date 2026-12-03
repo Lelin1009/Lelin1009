@@ -437,7 +437,7 @@ function setLayout(layout) {
   $('#sheet-row').hidden = layout !== 'small';
   $('#layout-note').textContent = layout === 'small'
     ? '1800×1200 인쇄용 · 흰 절취선을 따라 왼쪽 아래 칸을 자르세요. 중국어·영어는 각자 줄로 들어갑니다.'
-    : '1200×1800 세로 · 영어와 중국어는 English / 中文 한 줄로 들어갑니다.';
+    : '1200×1800 세로 · 영어 아래에 중국어가 들어가고, 제목·글·사진 간격은 자동으로 고르게 맞춥니다.';
   schedule();
 }
 document.querySelectorAll('#layout-switch button').forEach((b) => b.addEventListener('click', () => setLayout(b.dataset.layout)));
